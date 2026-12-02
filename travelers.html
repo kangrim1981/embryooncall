@@ -186,6 +186,7 @@
       .alert { border-radius: 10px; padding: 12px 15px; margin-bottom: 16px; font-size: .95rem; }
       .alert-error { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger); }
       .alert-ok { background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok); }
+      .alert-big { font-size: 1.2rem; font-weight: 700; padding: 18px 20px; }
       .flex-note { font-size: 1.35rem; font-weight: 800; line-height: 1.35; text-align: center; color: var(--ok); background: var(--ok-bg); border: 2px solid var(--ok); border-radius: 12px; padding: 16px 18px; margin: 0 0 18px; }
 
       progress { width: 100%; height: 10px; margin-top: 8px; accent-color: var(--teal); }
@@ -367,6 +368,7 @@
       <!-- ============ TRAVELER VIEW ============ -->
       <section id="travelerView" class="hidden">
         <p class="signed-in-as" id="travelerHello"></p>
+<div id="signUpSuccess" class="alert alert-ok alert-big hidden" role="status"></div>
 <div id="signUpSuccessPay" class="alert alert-ok hidden" role="status"><strong>You keep 100% of your pay — no commission is ever taken from you.</strong><br />Your travel expenses are reimbursed right away, out of the deposit. You don't wait for the lab's final payment.</div>
 
         <div class="card">
@@ -385,7 +387,7 @@
             <h2>My profile</h2>
             <p class="lede">Keep this current — labs are matched to you by your skills and availability.</p>
             <div class="alert alert-error hidden" id="profileError"></div>
-            <div class="alert alert-ok hidden" id="profileOk"></div>
+            <div class="alert alert-ok alert-big hidden" id="profileOk"></div>
             <div id="editProfile"></div>
             <button class="btn btn-primary" id="btnSaveProfile" type="submit">Save profile</button>
           </div>
@@ -444,6 +446,15 @@
       }
       function showError(el, msg) { el.textContent = msg; el.classList.remove("hidden"); }
       function hideError(el) { el.textContent = ""; el.classList.add("hidden"); }
+      /* Big unmissable "Submitted" banner: shown once a save succeeds so the
+         traveler can see at a glance it went through (no more re-tapping
+         Save while the slow write is in flight). The scroll is guarded so a
+         very old browser can't break the success handler. */
+      function showSubmitted(el, msg) {
+        el.innerHTML = "<strong>&#10003; Submitted</strong> &mdash; " + msg;
+        el.classList.remove("hidden");
+        try { el.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e) { try { el.scrollIntoView(); } catch (e2) {} }
+      }
       function todayISO() {
         var d = new Date();
         return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
@@ -805,13 +816,15 @@
           }).catch(function () {});
         }
       } catch (e) {}
-            btn.disabled = false; btn.textContent = "Create my account";
+            btn.disabled = true; btn.textContent = "Account created ✓";
+            signUpSaved = true;
             signUpPending = false;
             // Land on the profile view with everything just entered already
             // filled in — the same fields Save profile writes.
             if (saved && saved.doc) {
               showView("traveler");
               $("travelerHello").textContent = "Signed in as " + username + " — welcome, " + saved.doc.fullName + "."; $("signUpSuccessPay").classList.remove("hidden");
+              showSubmitted($("signUpSuccess"), "your account was created and your profile was saved.");
               fillProfile($("profileForm"), saved.doc);
               portalTravelerName = saved.doc.fullName || "";
               edCal.setDates(saved.doc.availability || []);
@@ -830,6 +843,25 @@
             }
           });
       });
+
+      /* Re-arm the Create-account button if the form is edited after a
+         successful sign-up — so a legit new sign-up on a shared device
+         still works, but an accidental double-tap can't re-submit. The
+         availability calendar taps are plain button clicks (no input /
+         change event), so those are caught with a delegated click. */
+      var signUpSaved = false;
+      $("signUpForm").addEventListener("input", rearmSignUp);
+      $("signUpForm").addEventListener("change", rearmSignUp);
+      $("signUpForm").addEventListener("click", function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest("[data-day], [data-remove]")) rearmSignUp();
+      });
+      function rearmSignUp() {
+        if (!signUpSaved) return;
+        signUpSaved = false;
+        var b = $("btnSignUp");
+        b.disabled = false; b.textContent = "Create my account";
+        hideError($("signUpSuccess"));
+      }
 
       /* ---------- Sign in ---------- */
       $("signInForm").addEventListener("submit", function (ev) {
@@ -873,7 +905,7 @@
       }
 
       if (firebaseReady) auth.onAuthStateChanged(function (user) {
-        if (!user) { showView("auth"); return; }
+        if (!user) { hideError($("signUpSuccess")); hideError($("profileOk")); showView("auth"); return; }
         var email = (user.email || "").toLowerCase();
         if (ADMIN_EMAILS.indexOf(email) > -1) {
           showView("admin");
@@ -1104,15 +1136,35 @@
               body: JSON.stringify(updatePayload)
             }).catch(function () {});
           } catch (e) {}
-          btn.disabled = false; btn.textContent = "Save profile";
-          showError(okBox, "Profile saved.");
-          okBox.classList.remove("hidden");
+          btn.disabled = true; btn.textContent = "Saved ✓";
+          profileSaved = true;
+          showSubmitted(okBox, "your profile was saved.");
         }).catch(function (err) {
           btn.disabled = false; btn.textContent = "Save profile";
+          profileSaved = false;
           if (err && err.message && err.message.indexOf("Resume upload failed") === 0) showError(errBox, err.message);
           else showError(errBox, "Saving failed — check your connection and try again.");
         });
       });
+
+      /* Re-arm the Save button when the traveler edits the profile after
+         a successful save — so a legit correction can still be submitted,
+         but an accidental double-tap can't. The availability calendar taps
+         are plain button clicks (no input / change event), so those are
+         caught with a delegated click. */
+      var profileSaved = false;
+      $("profileForm").addEventListener("input", rearmProfileSave);
+      $("profileForm").addEventListener("change", rearmProfileSave);
+      $("profileForm").addEventListener("click", function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest("[data-day], [data-remove]")) rearmProfileSave();
+      });
+      function rearmProfileSave() {
+        if (!profileSaved) return;
+        profileSaved = false;
+        var b = $("btnSaveProfile");
+        b.disabled = false; b.textContent = "Save profile";
+        hideError($("profileOk"));
+      }
 
       /* ---------- Admin roster ---------- */
       function loadRoster() {
